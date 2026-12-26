@@ -48,6 +48,9 @@ INSTALLED_APPS = [
     'rest_framework',
     'rest_framework.authtoken',
     'common',
+    'students',
+    'bookings',
+    'payments',
 ]
 
 MIDDLEWARE = [
