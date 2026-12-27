@@ -82,3 +82,28 @@ their due cycle. To preserve existing payment history and balances, the
 monthly fee and joining date cannot be changed after payments have been
 recorded. Payment due dates must match a date calculated from the student's
 joining date.
+
+## Private student documents
+
+- `POST /api/student-documents/` uploads a multipart form with `student` and
+  `document_type` (`passport_photo` or `government_id`) and `file`.
+- Passport-size photos accept JPEG or PNG files; government IDs accept PDF,
+  JPEG, or PNG. Each file is limited to 10 MB.
+- `GET /api/student-documents/?student=<id>` lists the authenticated owner's
+  document metadata.
+- `GET /api/student-documents/<id>/download/` downloads a document after
+  checking ownership. Files are stored under `PRIVATE_DOCUMENT_ROOT`
+  (default `~/.study-library/private_uploads/`) rather than public media storage.
+- Each student has one slot for each document type. Uploading that same type
+  again replaces the previous file in that slot.
+
+Document files are not exposed as public URLs. Keep the private storage
+directory inaccessible to static/media web-server routes and protect it with
+the same backups and filesystem access controls as the database.
+
+## Dashboard
+
+`GET /api/dashboard/` returns owner-scoped totals: students, tables, tables
+currently free, outstanding dues for monthly cycles due today or earlier,
+students with unpaid dues, and payments received in the current calendar
+month. The current date and time use `TIME_ZONE` (default `Asia/Kolkata`).
