@@ -7,7 +7,7 @@ from unittest.mock import patch
 from django.contrib import admin
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.core.management import call_command, CommandError
+from django.core.management import call_command
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -20,7 +20,6 @@ from owners.models import OwnerDocument, OwnerPayment, OwnerProfile
 
 class BootstrapSuperuserCommandTests(TestCase):
     @patch.dict(os.environ, {
-        'BOOTSTRAP_SUPERUSER': 'true',
         'DJANGO_SUPERUSER_USERNAME': 'initial-admin',
         'DJANGO_SUPERUSER_EMAIL': 'initial-admin@example.com',
         'DJANGO_SUPERUSER_PASSWORD': 'Strong-bootstrap-pass-908!',
@@ -41,16 +40,30 @@ class BootstrapSuperuserCommandTests(TestCase):
         self.assertNotIn('Strong-bootstrap-pass-908!', output.getvalue())
 
     @patch.dict(os.environ, {
-        'BOOTSTRAP_SUPERUSER': 'true',
         'DJANGO_SUPERUSER_USERNAME': 'existing-user',
         'DJANGO_SUPERUSER_EMAIL': 'existing@example.com',
         'DJANGO_SUPERUSER_PASSWORD': 'Strong-bootstrap-pass-908!',
     })
-    def test_refuses_to_promote_an_existing_regular_user(self):
-        get_user_model().objects.create_user(username='existing-user')
+    def test_does_nothing_when_a_user_with_the_configured_username_exists(self):
+        user = get_user_model().objects.create_user(username='existing-user')
 
-        with self.assertRaisesMessage(CommandError, 'non-superuser'):
-            call_command('bootstrap_superuser', stdout=StringIO())
+        call_command('bootstrap_superuser', stdout=StringIO())
+
+        user.refresh_from_db()
+        self.assertFalse(user.is_superuser)
+
+    @patch.dict(os.environ, {
+        'DJANGO_SUPERUSER_USERNAME': '',
+        'DJANGO_SUPERUSER_EMAIL': '',
+        'DJANGO_SUPERUSER_PASSWORD': '',
+    })
+    def test_does_nothing_when_environment_values_are_missing(self):
+        output = StringIO()
+
+        call_command('bootstrap_superuser', stdout=output)
+
+        self.assertEqual(get_user_model().objects.count(), 0)
+        self.assertIn('skipped', output.getvalue())
 
 
 class OwnerSignupAndAuthenticationTests(TestCase):

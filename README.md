@@ -33,7 +33,9 @@ Django MySQL backend; leave it unset to keep the built-in backend for local
 MySQL.
 
 Set the Render **Build Command** to `bash build.sh`; it installs dependencies,
-runs `migrate --noinput`, and runs the idempotent superuser bootstrap command.
+runs `collectstatic --noinput`, applies migrations, and runs the idempotent
+superuser bootstrap command. `STATIC_ROOT` is `staticfiles/`, served by
+WhiteNoise.
 Set the **Start Command** to `bash start.sh`; it copies any available legacy
 private document files into their database records before starting Gunicorn.
 The startup backfill leaves unavailable legacy files unchanged and reports
@@ -42,11 +44,11 @@ If legacy files are on a Render persistent disk, set `PRIVATE_DOCUMENT_ROOT`
 to their existing mount path before deploying so the backfill can read them.
 
 To create the first admin without Render Shell, set
-`BOOTSTRAP_SUPERUSER=True`, `DJANGO_SUPERUSER_USERNAME`,
-`DJANGO_SUPERUSER_EMAIL`, and `DJANGO_SUPERUSER_PASSWORD` in the Render
-environment. The build command creates the account only if that username is
-unused; it never changes an existing account's password. After creation, unset
-the bootstrap flag and password variable.
+`DJANGO_SUPERUSER_USERNAME`, `DJANGO_SUPERUSER_EMAIL`, and
+`DJANGO_SUPERUSER_PASSWORD` in the Render environment. The build command does
+nothing if any value is missing or a user already has the configured username
+or email. It never changes an existing account's password. After creation,
+remove the password variable from Render.
 
 ## Owner authentication
 
