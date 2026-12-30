@@ -4,7 +4,7 @@ from django.utils.text import get_valid_filename
 from rest_framework import serializers
 
 
-MAX_DOCUMENT_SIZE = 10 * 1024 * 1024
+MAX_DOCUMENT_SIZE = 1024 * 1024
 ALLOWED_SIGNATURES = {
     '.pdf': lambda content: content.startswith(b'%PDF-'),
     '.jpg': lambda content: content.startswith(b'\xff\xd8\xff'),
@@ -18,7 +18,7 @@ def validate_student_document(uploaded_file, document_type):
     extension = PurePosixPath(filename).suffix.lower()
     if uploaded_file.size > MAX_DOCUMENT_SIZE:
         raise serializers.ValidationError(
-            'Each document must be 10 MB or smaller.',
+            'Each document must be 1 MB or smaller.',
         )
 
     allowed_extensions = {

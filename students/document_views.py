@@ -1,9 +1,10 @@
-from django.http import FileResponse
+from django.http import FileResponse, Http404
 from rest_framework import decorators, mixins, viewsets
 from rest_framework.exceptions import ValidationError
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 
+from common.documents import open_private_document
 from common.viewsets import OwnerScopedViewSetMixin
 from students.document_serializers import StudentDocumentSerializer
 from students.models import StudentDocument
@@ -37,8 +38,12 @@ class StudentDocumentViewSet(
     @decorators.action(detail=True, methods=['get'])
     def download(self, request, pk=None):
         document = self.get_object()
+        try:
+            file_obj = open_private_document(document)
+        except FileNotFoundError as exc:
+            raise Http404 from exc
         response = FileResponse(
-            document.file.open('rb'),
+            file_obj,
             as_attachment=True,
             filename=document.original_filename,
             content_type='application/octet-stream',

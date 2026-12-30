@@ -11,7 +11,7 @@ def validate_owner_document(uploaded_file):
     extension = PurePosixPath(filename).suffix.lower()
     if uploaded_file.size > MAX_DOCUMENT_SIZE:
         raise serializers.ValidationError(
-            'Each owner document must be 10 MB or smaller.',
+            'Each owner document must be 1 MB or smaller.',
         )
 
     signature_check = ALLOWED_SIGNATURES.get(extension)

@@ -31,10 +31,11 @@ requested_lease_months=6
 documents=<PDF, JPEG, or PNG file>
 ```
 
-Documents are limited to 10 MB each. File content is checked against its
+Documents are limited to 1 MB each. File content is checked against its
 extension. Passwords must satisfy the configured Django password validators.
 The response includes the generated `username`, profile, private document
-metadata, and a pending-review message. It does not issue a token.
+metadata, and a pending-review message. Document bytes are stored in the
+database, and it does not issue a token.
 
 Only owners with `approved` status and a subscription period that has not
 expired may log in or use an existing token. Pending, rejected, suspended, and
@@ -80,7 +81,7 @@ owner's record returns `404 Not Found`.
 Owner profile fields include the owner and library details, account status,
 requested lease months, and subscription start/end dates. Document uploads use
 `multipart/form-data` with a `file` field. Only PDF, JPEG, or PNG files up to
-10 MB are accepted. Documents are stored in the private document directory and
+1 MB are accepted. Document bytes are stored in the database and
 are available only through the authenticated owner download route or secure
 superuser admin download. Owners cannot access another owner's profile or
 documents.
@@ -135,6 +136,10 @@ Create a student:
 `name`, `phone`, and `joining_date` are required. `whatsapp_consent` defaults
 to `false`; `paid_hours_per_day` and `monthly_fee` are optional. Search list
 results by name or phone with `GET /api/students/?search=asha`.
+Student list entries include `whatsapp_reminder_url` only when the student
+consented, has a positive balance due tomorrow, and has a usable phone number.
+The link opens a prefilled WhatsApp message; it never sends automatically.
+Store phone numbers with an international country code for `wa.me` links.
 
 Student deletion is not exposed. The joining date and monthly fee cannot be
 changed after a payment has been recorded.
@@ -251,11 +256,12 @@ Upload as `multipart/form-data` with fields `student`, `document_type`, and
 | `passport_photo` | JPEG or PNG |
 | `government_id` | PDF, JPEG, or PNG |
 
-Files must be no larger than 10 MB. Each student has one slot per document
-type; uploading the same type again replaces its file. Files are stored
-outside public media storage (default `~/.study-library/private_uploads/`)
-and are available only via the authenticated download endpoint. The upload
-response contains metadata, not a public file URL.
+Files must be no larger than 1 MB. Each student has one slot per document
+type; uploading the same type again replaces its file. File bytes are stored
+in the database and are available only via the authenticated download
+endpoint. The upload response contains metadata, not a public file URL.
+Existing private-filesystem documents are copied into the database at service
+startup when their files remain available.
 
 ## Dashboard
 
@@ -285,8 +291,11 @@ calendar month through today.
 
 ## Daily due reminders
 
-Reminders are currently printed to the console; no WhatsApp or other message
-is sent. Run once daily:
+The student list provides a WhatsApp reminder link for each consenting student
+with an unpaid balance due tomorrow. The link opens a prefilled message and
+requires the user to press Send. No message is sent automatically.
+
+The management command can also print a daily console reminder list:
 
 ```powershell
 .\.venv\Scripts\python.exe manage.py print_due_reminders

@@ -135,17 +135,28 @@ WSGI_APPLICATION = 'config.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/5.2/ref/settings/#databases
 
+DATABASE_OPTIONS = {
+    'charset': 'utf8mb4',
+}
+DB_SSL_CA = os.getenv('DB_SSL_CA', '').strip()
+DATABASE_ENGINE = (
+    'config.db.backends.tidb' if DB_SSL_CA else 'django.db.backends.mysql'
+)
+if DB_SSL_CA:
+    DATABASE_OPTIONS.update({
+        'ssl': {'ca': DB_SSL_CA},
+        'ssl_mode': 'VERIFY_IDENTITY',
+    })
+
 DATABASES = {
     'default': {
-        'ENGINE': 'django.db.backends.mysql',
+        'ENGINE': DATABASE_ENGINE,
         'NAME': os.getenv('DB_NAME', 'study_library'),
         'USER': os.getenv('DB_USER', 'root'),
         'PASSWORD': os.getenv('DB_PASSWORD', ''),
         'HOST': os.getenv('DB_HOST', '127.0.0.1'),
         'PORT': os.getenv('DB_PORT', '3306'),
-        'OPTIONS': {
-            'charset': 'utf8mb4',
-        },
+        'OPTIONS': DATABASE_OPTIONS,
     }
 }
 

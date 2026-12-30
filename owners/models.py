@@ -77,6 +77,7 @@ class OwnerDocument(OwnerScopedModel):
         upload_to=owner_document_upload_to,
         storage=PrivateDocumentStorage(),
     )
+    file_data = models.BinaryField(null=True, blank=True)
     original_filename = models.CharField(max_length=255)
     uploaded_at = models.DateTimeField(auto_now_add=True)
 

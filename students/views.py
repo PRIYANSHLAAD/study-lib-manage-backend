@@ -1,4 +1,8 @@
+from datetime import timedelta
+
 from django.db import transaction
+from django.db.models import Q, Sum
+from django.utils import timezone
 from rest_framework import filters, mixins, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
@@ -28,6 +32,15 @@ class StudentViewSet(
     def update(self, request, *args, **kwargs):
         with transaction.atomic():
             return super().update(request, *args, **kwargs)
+
+    def get_queryset(self):
+        tomorrow = timezone.localdate() + timedelta(days=1)
+        return super().get_queryset().annotate(
+            tomorrow_paid_amount=Sum(
+                'payments__amount',
+                filter=Q(payments__due_date=tomorrow),
+            ),
+        )
 
     @action(detail=True, methods=['get'])
     def billing(self, request, pk=None):

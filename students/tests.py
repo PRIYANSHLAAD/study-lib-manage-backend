@@ -1,4 +1,7 @@
 from datetime import date
+from decimal import Decimal
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlparse
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
@@ -6,6 +9,7 @@ from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APIClient
 
+from payments.models import Payment
 from students.models import Student
 
 
@@ -101,3 +105,68 @@ class StudentAPITests(TestCase):
         response = unauthenticated_client.get(self.students_url)
 
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    @patch('students.views.timezone.localdate', return_value=date(2026, 1, 14))
+    def test_reminder_link_is_only_returned_for_consented_unpaid_students_due_tomorrow(
+        self,
+        _today,
+    ):
+        due_tomorrow = Student.objects.create(
+            owner=self.owner,
+            name='Asha Patel',
+            phone='+91 98765-43210',
+            joining_date=date(2025, 12, 15),
+            whatsapp_consent=True,
+            monthly_fee=Decimal('1000.00'),
+        )
+        Payment.objects.create(
+            owner=self.owner,
+            student=due_tomorrow,
+            amount=Decimal('200.00'),
+            paid_on=date(2026, 1, 10),
+            due_date=date(2026, 1, 15),
+        )
+        no_consent = Student.objects.create(
+            owner=self.owner,
+            name='No consent',
+            phone='+919876543211',
+            joining_date=date(2025, 12, 15),
+            monthly_fee=Decimal('1000.00'),
+        )
+        not_due = Student.objects.create(
+            owner=self.owner,
+            name='Not due',
+            phone='+919876543212',
+            joining_date=date(2025, 12, 16),
+            whatsapp_consent=True,
+            monthly_fee=Decimal('1000.00'),
+        )
+        paid = Student.objects.create(
+            owner=self.owner,
+            name='Paid',
+            phone='+919876543213',
+            joining_date=date(2025, 12, 15),
+            whatsapp_consent=True,
+            monthly_fee=Decimal('1000.00'),
+        )
+        Payment.objects.create(
+            owner=self.owner,
+            student=paid,
+            amount=Decimal('1000.00'),
+            paid_on=date(2026, 1, 10),
+            due_date=date(2026, 1, 15),
+        )
+
+        response = self.client.get(self.students_url)
+        students_by_id = {student['id']: student for student in response.data}
+        reminder_url = students_by_id[due_tomorrow.pk]['whatsapp_reminder_url']
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(urlparse(reminder_url).netloc, 'wa.me')
+        self.assertEqual(urlparse(reminder_url).path, '/919876543210')
+        message = parse_qs(urlparse(reminder_url).query)['text'][0]
+        self.assertIn('800.00', message)
+        self.assertIn('2026-01-15', message)
+        self.assertIsNone(students_by_id[no_consent.pk]['whatsapp_reminder_url'])
+        self.assertIsNone(students_by_id[not_due.pk]['whatsapp_reminder_url'])
+        self.assertIsNone(students_by_id[paid.pk]['whatsapp_reminder_url'])

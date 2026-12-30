@@ -45,6 +45,8 @@ class StudentDocumentSerializer(serializers.ModelSerializer):
 
     @transaction.atomic
     def create(self, validated_data):
+        uploaded_file = validated_data.pop('file')
+        validated_data['file_data'] = uploaded_file.read()
         student = Student.objects.select_for_update().get(
             pk=validated_data['student'].pk,
             owner=self.context['request'].user,
@@ -57,31 +59,11 @@ class StudentDocumentSerializer(serializers.ModelSerializer):
         ).first()
 
         if existing is None:
-            instance = StudentDocument(**validated_data)
-            try:
-                instance.save()
-            except Exception:
-                if instance.file.name and instance.file.storage.exists(instance.file.name):
-                    instance.file.delete(save=False)
-                raise
-            return instance
+            return StudentDocument.objects.create(**validated_data)
 
-        old_name = existing.file.name
-        storage = existing.file.storage
         for field, value in validated_data.items():
             setattr(existing, field, value)
+        existing.file = ''
         existing.uploaded_at = timezone.now()
-        try:
-            existing.save()
-        except Exception:
-            if (
-                existing.file.name
-                and existing.file.name != old_name
-                and storage.exists(existing.file.name)
-            ):
-                storage.delete(existing.file.name)
-            raise
-
-        if old_name and old_name != existing.file.name:
-            transaction.on_commit(lambda: storage.delete(old_name))
+        existing.save()
         return existing

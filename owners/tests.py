@@ -1,12 +1,13 @@
+import os
 from datetime import date, timedelta
 from decimal import Decimal
-from pathlib import Path
+from io import StringIO
 from unittest.mock import patch
 
-from django.conf import settings
 from django.contrib import admin
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import call_command, CommandError
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -15,6 +16,41 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from owners.models import OwnerDocument, OwnerPayment, OwnerProfile
+
+
+class BootstrapSuperuserCommandTests(TestCase):
+    @patch.dict(os.environ, {
+        'BOOTSTRAP_SUPERUSER': 'true',
+        'DJANGO_SUPERUSER_USERNAME': 'initial-admin',
+        'DJANGO_SUPERUSER_EMAIL': 'initial-admin@example.com',
+        'DJANGO_SUPERUSER_PASSWORD': 'Strong-bootstrap-pass-908!',
+    })
+    def test_creates_once_and_never_resets_existing_superuser_password(self):
+        output = StringIO()
+        call_command('bootstrap_superuser', stdout=output)
+        user = get_user_model().objects.get(username='initial-admin')
+        original_hash = user.password
+
+        with patch.dict(os.environ, {'DJANGO_SUPERUSER_PASSWORD': 'Different-pass-908!'}):
+            call_command('bootstrap_superuser', stdout=StringIO())
+
+        user.refresh_from_db()
+        self.assertTrue(user.is_superuser)
+        self.assertTrue(user.check_password('Strong-bootstrap-pass-908!'))
+        self.assertEqual(user.password, original_hash)
+        self.assertNotIn('Strong-bootstrap-pass-908!', output.getvalue())
+
+    @patch.dict(os.environ, {
+        'BOOTSTRAP_SUPERUSER': 'true',
+        'DJANGO_SUPERUSER_USERNAME': 'existing-user',
+        'DJANGO_SUPERUSER_EMAIL': 'existing@example.com',
+        'DJANGO_SUPERUSER_PASSWORD': 'Strong-bootstrap-pass-908!',
+    })
+    def test_refuses_to_promote_an_existing_regular_user(self):
+        get_user_model().objects.create_user(username='existing-user')
+
+        with self.assertRaisesMessage(CommandError, 'non-superuser'):
+            call_command('bootstrap_superuser', stdout=StringIO())
 
 
 class OwnerSignupAndAuthenticationTests(TestCase):
@@ -67,16 +103,11 @@ class OwnerSignupAndAuthenticationTests(TestCase):
         self.assertTrue(user.check_password('Strong-owner-pass-908!'))
         self.assertEqual(profile.library_name, 'North Study Room')
         self.assertEqual(profile.status, OwnerProfile.Status.PENDING)
-        self.assertIn(
-            str(user.pk),
-            Path(document.file.name).parts,
+        self.assertEqual(
+            bytes(document.file_data),
+            b'%PDF-1.7\nprivate owner document\n%%EOF',
         )
-        self.assertTrue(
-            Path(document.file.path).resolve().is_relative_to(
-                Path(settings.PRIVATE_DOCUMENT_ROOT).resolve(),
-            ),
-        )
-        self.addCleanup(document.file.delete, save=False)
+        self.assertFalse(document.file.name)
 
     @override_settings(
         CORS_ALLOWED_ORIGINS=['https://study-lib-manage-front-m8be.netlify.app'],
@@ -176,15 +207,14 @@ class OwnerSignupAndAuthenticationTests(TestCase):
         self.assertIn('email', duplicate.data)
         self.assertEqual(invalid_document.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn('documents', invalid_document.data)
-        document = OwnerDocument.objects.get(owner__email='priya@example.com')
-        self.addCleanup(document.file.delete, save=False)
 
     def test_signup_rejects_oversized_and_missing_documents(self):
         oversized = SimpleUploadedFile(
             'large.pdf',
-            b'%PDF-' + b'x' * (10 * 1024 * 1024),
+            b'%PDF-' + b'x' * (1024 * 1024),
             content_type='application/pdf',
         )
+        oversized.size += 1
         too_large = self.signup(documents=[oversized])
         missing = self.client.post(
             self.signup_url,
@@ -277,17 +307,15 @@ class ApprovedOwnerTokenTests(TestCase):
     def test_owner_documents_are_private_and_owner_scoped(self):
         own_document = OwnerDocument.objects.create(
             owner=self.owner,
-            file=self.valid_pdf(),
+            file_data=self.valid_pdf().read(),
             original_filename='owner-id.pdf',
         )
-        self.addCleanup(own_document.file.delete, save=False)
         other_user = get_user_model().objects.create_user(username='other')
         other_document = OwnerDocument.objects.create(
             owner=other_user,
-            file=self.valid_pdf('other.pdf'),
+            file_data=self.valid_pdf('other.pdf').read(),
             original_filename='other.pdf',
         )
-        self.addCleanup(other_document.file.delete, save=False)
 
         listing = self.client.get(reverse('owner-document-list'))
         download = self.client.get(
@@ -338,14 +366,13 @@ class OwnerAdminPermissionTests(TestCase):
         )
         self.document = OwnerDocument.objects.create(
             owner=self.owner,
-            file=SimpleUploadedFile(
+            file_data=SimpleUploadedFile(
                 'identity.pdf',
                 b'%PDF-1.7\nprivate admin document\n%%EOF',
                 content_type='application/pdf',
-            ),
+            ).read(),
             original_filename='identity.pdf',
         )
-        self.addCleanup(self.document.file.delete, save=False)
 
     def test_only_superusers_can_open_owner_profile_and_document_admin(self):
         staff_site = APIClient()

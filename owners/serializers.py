@@ -23,9 +23,13 @@ class OwnerDocumentSerializer(serializers.ModelSerializer):
         return value
 
     def create(self, validated_data):
-        validated_data['original_filename'] = self._original_filename
-        validated_data['owner'] = self.context['request'].user
-        return super().create(validated_data)
+        uploaded_file = validated_data.pop('file')
+        return OwnerDocument.objects.create(
+            **validated_data,
+            owner=self.context['request'].user,
+            file_data=uploaded_file.read(),
+            original_filename=self._original_filename,
+        )
 
 
 class MultipleUploadField(serializers.ListField):
@@ -150,19 +154,10 @@ class OwnerSignupSerializer(serializers.Serializer):
             ),
         )
         profile = OwnerProfile.objects.create(user=user, **validated_data)
-        saved_files = []
-        try:
-            for uploaded_file, original_filename in zip(documents, filenames):
-                document = OwnerDocument(
-                    owner=user,
-                    file=uploaded_file,
-                    original_filename=original_filename,
-                )
-                document.save()
-                saved_files.append((document.file.storage, document.file.name))
-        except Exception:
-            for storage, name in saved_files:
-                if storage.exists(name):
-                    storage.delete(name)
-            raise
+        for uploaded_file, original_filename in zip(documents, filenames):
+            OwnerDocument.objects.create(
+                owner=user,
+                file_data=uploaded_file.read(),
+                original_filename=original_filename,
+            )
         return profile

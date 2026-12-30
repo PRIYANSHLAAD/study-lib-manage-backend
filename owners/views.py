@@ -1,4 +1,4 @@
-from django.http import FileResponse
+from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import mixins, status, viewsets
@@ -10,6 +10,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from common.documents import open_private_document
 from common.viewsets import OwnerScopedViewSetMixin
 from owners.models import OwnerDocument, OwnerProfile
 from owners.serializers import (
@@ -109,8 +110,12 @@ class OwnerDocumentViewSet(
     @action(detail=True, methods=['get'])
     def download(self, request, pk=None):
         document = self.get_object()
+        try:
+            file_obj = open_private_document(document)
+        except FileNotFoundError as exc:
+            raise Http404 from exc
         response = FileResponse(
-            document.file.open('rb'),
+            file_obj,
             as_attachment=True,
             filename=document.original_filename,
             content_type='application/octet-stream',

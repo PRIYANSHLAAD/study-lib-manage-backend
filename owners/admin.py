@@ -8,6 +8,7 @@ from django.urls import path, reverse
 from django.utils import timezone
 from django.utils.html import format_html
 
+from common.documents import open_private_document
 from owners.models import (
     OwnerDocument,
     OwnerPayment,
@@ -336,8 +337,12 @@ class OwnerDocumentAdmin(SuperuserOnlyAdminMixin, admin.ModelAdmin):
             document = self.get_queryset(request).get(pk=object_id)
         except OwnerDocument.DoesNotExist as exc:
             raise Http404 from exc
+        try:
+            file_obj = open_private_document(document)
+        except FileNotFoundError as exc:
+            raise Http404 from exc
         response = FileResponse(
-            document.file.open('rb'),
+            file_obj,
             as_attachment=True,
             filename=document.original_filename,
             content_type='application/octet-stream',

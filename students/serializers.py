@@ -1,12 +1,19 @@
+import re
+from datetime import timedelta
 from decimal import Decimal
+from urllib.parse import urlencode
 
 from django.db import transaction
+from django.utils import timezone
 from rest_framework import serializers
 
+from students.billing import monthly_due_date
 from students.models import Student
 
 
 class StudentSerializer(serializers.ModelSerializer):
+    whatsapp_reminder_url = serializers.SerializerMethodField()
+
     class Meta:
         model = Student
         fields = [
@@ -17,8 +24,46 @@ class StudentSerializer(serializers.ModelSerializer):
             'whatsapp_consent',
             'paid_hours_per_day',
             'monthly_fee',
+            'whatsapp_reminder_url',
         ]
-        read_only_fields = ['id']
+        read_only_fields = ['id', 'whatsapp_reminder_url']
+
+    def get_whatsapp_reminder_url(self, student):
+        if not student.whatsapp_consent or student.monthly_fee is None:
+            return None
+
+        due_date = timezone.localdate() + timedelta(days=1)
+        cycle_number = (
+            (due_date.year - student.joining_date.year) * 12
+            + due_date.month
+            - student.joining_date.month
+        )
+        if (
+            cycle_number < 1
+            or monthly_due_date(student.joining_date, cycle_number) != due_date
+        ):
+            return None
+
+        paid_amount = getattr(student, 'tomorrow_paid_amount', None) or Decimal('0.00')
+        balance = student.monthly_fee - paid_amount
+        phone_number = ''.join(
+            character
+            for character in student.phone
+            if '0' <= character <= '9'
+        )
+        if (
+            balance <= 0
+            or not re.fullmatch(r'\+[0-9\s().-]+', student.phone.strip())
+            or not 8 <= len(phone_number) <= 15
+            or phone_number.startswith('0')
+        ):
+            return None
+
+        message = (
+            f'Hi {student.name}, a payment of {balance:.2f} is due tomorrow '
+            f'({due_date.isoformat()}).'
+        )
+        return f'https://wa.me/{phone_number}?{urlencode({"text": message})}'
 
     def validate(self, attrs):
         if self.instance is None or not {

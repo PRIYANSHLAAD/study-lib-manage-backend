@@ -1,9 +1,9 @@
 from datetime import date
-from pathlib import Path
+from io import StringIO
 
-from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import call_command
 from django.test import TestCase
 from django.urls import reverse
 from rest_framework import status
@@ -60,19 +60,19 @@ class StudentDocumentAPITests(TestCase):
         if response.status_code == status.HTTP_201_CREATED:
             document = StudentDocument.objects.get(pk=response.data['id'])
             self.assertEqual(document.document_type, document_type)
-            self.addCleanup(document.file.delete, save=False)
         return response
 
-    def test_upload_uses_private_storage_and_download_requires_owner_auth(self):
+    def test_upload_stores_file_in_database_and_download_requires_owner_auth(self):
         response = self.upload_document()
 
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertNotIn('file', response.data)
         document = StudentDocument.objects.get(pk=response.data['id'])
-        private_root = Path(settings.PRIVATE_DOCUMENT_ROOT).resolve()
-        self.assertTrue(
-            Path(document.file.path).resolve().is_relative_to(private_root),
+        self.assertEqual(
+            bytes(document.file_data),
+            b'%PDF-1.7\nprivate student document\n%%EOF',
         )
+        self.assertFalse(document.file.name)
 
         download = self.client.get(
             reverse('student-document-download', args=[document.pk]),
@@ -92,10 +92,9 @@ class StudentDocumentAPITests(TestCase):
             owner=self.other_owner,
             student=self.other_student,
             document_type=StudentDocument.DocumentType.GOVERNMENT_ID,
-            file=self.valid_pdf(),
+            file_data=self.valid_pdf().read(),
             original_filename='identity.pdf',
         )
-        self.addCleanup(other_document.file.delete, save=False)
 
         response = self.client.get(
             reverse('student-document-download', args=[other_document.pk]),
@@ -110,10 +109,9 @@ class StudentDocumentAPITests(TestCase):
             owner=self.other_owner,
             student=self.other_student,
             document_type=StudentDocument.DocumentType.GOVERNMENT_ID,
-            file=self.valid_pdf(),
+            file_data=self.valid_pdf().read(),
             original_filename='identity.pdf',
         )
-        self.addCleanup(other_document.file.delete, save=False)
 
         response = self.client.get(self.documents_url)
 
@@ -135,14 +133,14 @@ class StudentDocumentAPITests(TestCase):
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
-    def test_rejects_documents_larger_than_ten_megabytes(self):
+    def test_rejects_documents_larger_than_one_megabyte(self):
         oversized_file = SimpleUploadedFile(
             'large.pdf',
             b'%PDF-1.7',
         )
         oversized_file.size = MAX_DOCUMENT_SIZE + 1
 
-        with self.assertRaisesMessage(ValidationError, '10 MB or smaller'):
+        with self.assertRaisesMessage(ValidationError, '1 MB or smaller'):
             validate_student_document(oversized_file, 'government_id')
 
     def test_passport_photo_only_accepts_jpeg_and_png(self):
@@ -163,25 +161,43 @@ class StudentDocumentAPITests(TestCase):
         self.assertEqual(accepted.status_code, status.HTTP_201_CREATED)
         document = StudentDocument.objects.get(pk=accepted.data['id'])
         self.assertEqual(document.document_type, 'passport_photo')
-        self.addCleanup(document.file.delete, save=False)
+        self.assertTrue(document.file_data)
 
     def test_reupload_replaces_existing_document_in_same_slot(self):
-        first = self.upload_document(file=self.valid_pdf('old-id.pdf'))
+        first = self.upload_document(
+            file=SimpleUploadedFile('old-id.pdf', b'%PDF-1.7 old document'),
+        )
         first_document = StudentDocument.objects.get(pk=first.data['id'])
-        old_name = first_document.file.name
-        storage = first_document.file.storage
-        self.assertTrue(storage.exists(old_name))
+        old_content = bytes(first_document.file_data)
 
-        with self.captureOnCommitCallbacks(execute=True):
-            replacement = self.upload_document(file=self.valid_pdf('new-id.pdf'))
+        replacement = self.upload_document(
+            file=SimpleUploadedFile('new-id.pdf', b'%PDF-1.7 new document'),
+        )
 
         self.assertEqual(replacement.status_code, status.HTTP_201_CREATED)
         self.assertEqual(replacement.data['id'], first.data['id'])
         self.assertEqual(replacement.data['original_filename'], 'new-id.pdf')
-        self.assertFalse(storage.exists(old_name))
         first_document.refresh_from_db()
         self.assertEqual(first_document.original_filename, 'new-id.pdf')
-        self.addCleanup(first_document.file.delete, save=False)
+        self.assertNotEqual(bytes(first_document.file_data), old_content)
+
+    def test_backfill_copies_legacy_private_file_into_database(self):
+        document = StudentDocument.objects.create(
+            owner=self.owner,
+            student=self.student,
+            document_type=StudentDocument.DocumentType.GOVERNMENT_ID,
+            file=self.valid_pdf(),
+            original_filename='legacy-id.pdf',
+        )
+        self.addCleanup(document.file.storage.delete, document.file.name)
+
+        call_command('backfill_document_blobs', stdout=StringIO())
+
+        document.refresh_from_db()
+        self.assertEqual(
+            bytes(document.file_data),
+            b'%PDF-1.7\nprivate student document\n%%EOF',
+        )
 
     def test_student_can_have_one_document_in_each_slot(self):
         photo = self.upload_document(
@@ -205,8 +221,12 @@ class StudentDocumentAPITests(TestCase):
             ),
             {'passport_photo', 'government_id'},
         )
-        for document in StudentDocument.objects.filter(student=self.student):
-            self.addCleanup(document.file.delete, save=False)
+        self.assertTrue(
+            all(
+                document.file_data
+                for document in StudentDocument.objects.filter(student=self.student)
+            ),
+        )
 
     def test_document_list_rejects_invalid_student_filter(self):
         response = self.client.get(self.documents_url, {'student': 'not-an-id'})

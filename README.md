@@ -10,6 +10,12 @@ DEBUG=False
 ALLOWED_HOSTS=study-lib-manage-backend.onrender.com
 CORS_ALLOWED_ORIGINS=https://study-lib-manage-front-m8be.netlify.app
 CSRF_TRUSTED_ORIGINS=https://study-lib-manage-front-m8be.netlify.app
+DB_NAME=your_tidb_database
+DB_USER=your_tidb_user
+DB_PASSWORD=<set-in-render-environment>
+DB_HOST=your_tidb_host
+DB_PORT=4000
+DB_SSL_CA=/etc/secrets/tidb-ca.pem
 ```
 
 `ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`, and `CSRF_TRUSTED_ORIGINS` accept
@@ -19,6 +25,28 @@ comma-separated values. For local development, add `localhost` and
 `django-cors-headers` is installed and `CorsMiddleware` runs before
 `CommonMiddleware`, so CORS headers are included on API responses, including
 error responses.
+
+For TiDB Cloud, mount its CA certificate as a Render secret file and set
+`DB_SSL_CA` to that file path. The MySQL connection verifies both the CA and
+server identity when this variable is set. This selects the TiDB-compatible
+Django MySQL backend; leave it unset to keep the built-in backend for local
+MySQL.
+
+Set the Render **Build Command** to `bash build.sh`; it installs dependencies,
+runs `migrate --noinput`, and runs the idempotent superuser bootstrap command.
+Set the **Start Command** to `bash start.sh`; it copies any available legacy
+private document files into their database records before starting Gunicorn.
+The startup backfill leaves unavailable legacy files unchanged and reports
+them, rather than deleting records or preventing the service from starting.
+If legacy files are on a Render persistent disk, set `PRIVATE_DOCUMENT_ROOT`
+to their existing mount path before deploying so the backfill can read them.
+
+To create the first admin without Render Shell, set
+`BOOTSTRAP_SUPERUSER=True`, `DJANGO_SUPERUSER_USERNAME`,
+`DJANGO_SUPERUSER_EMAIL`, and `DJANGO_SUPERUSER_PASSWORD` in the Render
+environment. The build command creates the account only if that username is
+unused; it never changes an existing account's password. After creation, unset
+the bootstrap flag and password variable.
 
 ## Owner authentication
 
@@ -55,6 +83,10 @@ All student endpoints require `Authorization: Token <token>`.
 - `GET /api/students/<id>/` views one of that owner's students.
 - `PUT` or `PATCH /api/students/<id>/` edits one of that owner's students.
 - Add `?search=<text>` to the list endpoint to search names and phone numbers.
+- Student list entries include `whatsapp_reminder_url` only when the owner has
+  consent, a positive balance is due tomorrow, and the phone number is valid.
+  The URL opens a prefilled WhatsApp message; the user must press Send. Store
+  phone numbers in `+<country code><number>` format for `wa.me` links.
 
 Student deletion is not exposed by this API.
 
@@ -113,18 +145,17 @@ reminder details.
 - `POST /api/student-documents/` uploads a multipart form with `student` and
   `document_type` (`passport_photo` or `government_id`) and `file`.
 - Passport-size photos accept JPEG or PNG files; government IDs accept PDF,
-  JPEG, or PNG. Each file is limited to 10 MB.
+  JPEG, or PNG. Each upload is limited to 1 MB and stored in the database.
 - `GET /api/student-documents/?student=<id>` lists the authenticated owner's
   document metadata.
 - `GET /api/student-documents/<id>/download/` downloads a document after
-  checking ownership. Files are stored under `PRIVATE_DOCUMENT_ROOT`
-  (default `~/.study-library/private_uploads/`) rather than public media storage.
+  checking ownership. New file content is stored in the database, not public
+  media storage.
 - Each student has one slot for each document type. Uploading that same type
   again replaces the previous file in that slot.
 
-Document files are not exposed as public URLs. Keep the private storage
-directory inaccessible to static/media web-server routes and protect it with
-the same backups and filesystem access controls as the database.
+Legacy files are copied into the database at service startup when their
+private files are still available. They are never exposed as public URLs.
 
 ## Dashboard
 
