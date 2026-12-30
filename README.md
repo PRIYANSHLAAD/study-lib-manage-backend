@@ -1,4 +1,24 @@
-# Study Library API
+# LibraryHQ API
+
+## Render environment
+
+Set these environment variables in the Render service dashboard. Origins must
+include the scheme and must not have a trailing slash:
+
+```text
+DEBUG=False
+ALLOWED_HOSTS=study-lib-manage-backend.onrender.com
+CORS_ALLOWED_ORIGINS=https://study-lib-manage-front-m8be.netlify.app
+CSRF_TRUSTED_ORIGINS=https://study-lib-manage-front-m8be.netlify.app
+```
+
+`ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`, and `CSRF_TRUSTED_ORIGINS` accept
+comma-separated values. For local development, add `localhost` and
+`127.0.0.1` to `ALLOWED_HOSTS`, and add
+`http://localhost:5500,http://127.0.0.1:5500` to both origin variables.
+`django-cors-headers` is installed and `CorsMiddleware` runs before
+`CommonMiddleware`, so CORS headers are included on API responses, including
+error responses.
 
 ## Owner authentication
 
@@ -82,6 +102,11 @@ their due cycle. To preserve existing payment history and balances, the
 monthly fee and joining date cannot be changed after payments have been
 recorded. Payment due dates must match a date calculated from the student's
 joining date.
+
+Run `.\.venv\Scripts\python.exe manage.py print_due_reminders` daily to print
+one-time console reminders for consenting students with an unpaid balance due
+the next day. See [API.md](./API.md) for the complete API reference and
+reminder details.
 
 ## Private student documents
 

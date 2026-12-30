@@ -1,9 +1,12 @@
+from datetime import date
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 from django.contrib.auth import get_user_model
 from django.db import models
 from django.test import TestCase
+from django.utils import timezone
 from django.urls import reverse
 from rest_framework import status, viewsets
 from rest_framework.test import APIClient, APIRequestFactory
@@ -12,6 +15,7 @@ from rest_framework.views import APIView
 
 from common.models import OwnerScopedModel
 from common.viewsets import OwnerScopedModelViewSet, OwnerScopedViewSetMixin
+from owners.models import OwnerProfile
 
 
 class OwnerScopedTestRecord(OwnerScopedModel):
@@ -26,6 +30,18 @@ class TokenLoginTests(TestCase):
         self.user = get_user_model().objects.create_user(
             username='owner',
             password='test-password-123',
+        )
+        OwnerProfile.objects.create(
+            user=self.user,
+            full_name='Library Owner',
+            phone='1234567890',
+            library_name='Owner Library',
+            library_address='Test address',
+            requested_lease_months=12,
+            status=OwnerProfile.Status.APPROVED,
+            subscription_start_date=timezone.localdate(),
+            subscription_end_date=timezone.localdate() + timedelta(days=30),
+            subscription_months=1,
         )
 
     def test_login_returns_token_for_valid_credentials(self):

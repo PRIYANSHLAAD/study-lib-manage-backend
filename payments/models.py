@@ -30,3 +30,25 @@ class Payment(OwnerScopedModel):
 
     def __str__(self):
         return f'{self.student} paid {self.amount} on {self.paid_on}'
+
+
+class DueReminderLog(OwnerScopedModel):
+    student = models.ForeignKey(
+        Student,
+        on_delete=models.CASCADE,
+        related_name='due_reminders',
+    )
+    due_date = models.DateField()
+    printed_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['student', 'due_date'],
+                name='unique_due_reminder_per_student',
+            ),
+        ]
+        ordering = ['due_date', 'student_id']
+
+    def __str__(self):
+        return f'Reminder for {self.student} due {self.due_date}'

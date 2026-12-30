@@ -1,13 +1,16 @@
 from datetime import date
 from decimal import Decimal
+from io import StringIO
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.core.management import call_command
 from django.test import TestCase
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APIClient
 
-from payments.models import Payment
+from payments.models import DueReminderLog, Payment
 from students.billing import build_billing_summary, monthly_due_date
 from students.models import Student
 
@@ -225,3 +228,69 @@ class PaymentAPITests(TestCase):
         )
 
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+
+class DueReminderCommandTests(TestCase):
+    def setUp(self):
+        self.owner = get_user_model().objects.create_user(username='owner')
+        self.due_date = date(2026, 4, 15)
+
+    def create_student(
+        self,
+        name,
+        *,
+        consent=True,
+        joining_date=date(2026, 1, 15),
+        fee='1000.00',
+    ):
+        return Student.objects.create(
+            owner=self.owner,
+            name=name,
+            phone='1234567890',
+            joining_date=joining_date,
+            whatsapp_consent=consent,
+            monthly_fee=Decimal(fee) if fee is not None else None,
+        )
+
+    def add_payment(self, student, amount):
+        return Payment.objects.create(
+            owner=self.owner,
+            student=student,
+            amount=Decimal(amount),
+            paid_on=date(2026, 4, 10),
+            due_date=self.due_date,
+        )
+
+    @patch(
+        'payments.management.commands.print_due_reminders.timezone.localdate',
+        return_value=date(2026, 4, 14),
+    )
+    def test_prints_only_consenting_unpaid_students_and_never_twice(self, _today):
+        partial = self.create_student('Partial payment')
+        self.add_payment(partial, '250.00')
+        paid = self.create_student('Fully paid')
+        self.add_payment(paid, '1000.00')
+        self.create_student('No consent', consent=False)
+        self.create_student(
+            'Not due tomorrow',
+            joining_date=date(2026, 1, 16),
+        )
+        self.create_student('No fee', fee=None)
+
+        first_output = StringIO()
+        call_command('print_due_reminders', stdout=first_output)
+        second_output = StringIO()
+        call_command('print_due_reminders', stdout=second_output)
+
+        self.assertIn('Partial payment (1234567890)', first_output.getvalue())
+        self.assertIn('750.00 unpaid for 2026-04-15', first_output.getvalue())
+        self.assertIn('Printed 1 reminder(s)', first_output.getvalue())
+        self.assertNotIn('Fully paid', first_output.getvalue())
+        self.assertNotIn('No consent', first_output.getvalue())
+        self.assertNotIn('Not due tomorrow', first_output.getvalue())
+        self.assertNotIn('Partial payment (1234567890)', second_output.getvalue())
+        self.assertIn('Printed 0 reminder(s)', second_output.getvalue())
+        self.assertEqual(
+            DueReminderLog.objects.filter(student=partial, due_date=self.due_date).count(),
+            1,
+        )
