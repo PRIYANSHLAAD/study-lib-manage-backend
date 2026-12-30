@@ -24,33 +24,48 @@ class BootstrapSuperuserCommandTests(TestCase):
         'DJANGO_SUPERUSER_EMAIL': 'initial-admin@example.com',
         'DJANGO_SUPERUSER_PASSWORD': 'Strong-bootstrap-pass-908!',
     })
-    def test_creates_once_and_never_resets_existing_superuser_password(self):
+    def test_creates_and_repairs_existing_superuser_without_printing_password(self):
         output = StringIO()
         call_command('bootstrap_superuser', stdout=output)
         user = get_user_model().objects.get(username='initial-admin')
-        original_hash = user.password
+        self.assertTrue(user.is_active)
+        self.assertTrue(user.is_staff)
+        self.assertTrue(user.is_superuser)
 
-        with patch.dict(os.environ, {'DJANGO_SUPERUSER_PASSWORD': 'Different-pass-908!'}):
-            call_command('bootstrap_superuser', stdout=StringIO())
+        user.is_active = False
+        user.is_staff = False
+        user.is_superuser = False
+        user.save(update_fields=['is_active', 'is_staff', 'is_superuser'])
+        updated_output = StringIO()
+        with patch.dict(
+            os.environ,
+            {'DJANGO_SUPERUSER_PASSWORD': 'Different-pass-908!'},
+        ):
+            call_command('bootstrap_superuser', stdout=updated_output)
 
         user.refresh_from_db()
         self.assertTrue(user.is_superuser)
-        self.assertTrue(user.check_password('Strong-bootstrap-pass-908!'))
-        self.assertEqual(user.password, original_hash)
+        self.assertTrue(user.is_active)
+        self.assertTrue(user.is_staff)
+        self.assertTrue(user.check_password('Different-pass-908!'))
         self.assertNotIn('Strong-bootstrap-pass-908!', output.getvalue())
+        self.assertNotIn('Different-pass-908!', updated_output.getvalue())
 
     @patch.dict(os.environ, {
         'DJANGO_SUPERUSER_USERNAME': 'existing-user',
         'DJANGO_SUPERUSER_EMAIL': 'existing@example.com',
         'DJANGO_SUPERUSER_PASSWORD': 'Strong-bootstrap-pass-908!',
     })
-    def test_does_nothing_when_a_user_with_the_configured_username_exists(self):
+    def test_repairs_a_matching_regular_user(self):
         user = get_user_model().objects.create_user(username='existing-user')
 
         call_command('bootstrap_superuser', stdout=StringIO())
 
         user.refresh_from_db()
-        self.assertFalse(user.is_superuser)
+        self.assertTrue(user.is_active)
+        self.assertTrue(user.is_staff)
+        self.assertTrue(user.is_superuser)
+        self.assertTrue(user.check_password('Strong-bootstrap-pass-908!'))
 
     @patch.dict(os.environ, {
         'DJANGO_SUPERUSER_USERNAME': '',

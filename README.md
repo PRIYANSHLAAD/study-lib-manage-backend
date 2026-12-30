@@ -46,9 +46,10 @@ to their existing mount path before deploying so the backfill can read them.
 To create the first admin without Render Shell, set
 `DJANGO_SUPERUSER_USERNAME`, `DJANGO_SUPERUSER_EMAIL`, and
 `DJANGO_SUPERUSER_PASSWORD` in the Render environment. The build command does
-nothing if any value is missing or a user already has the configured username
-or email. It never changes an existing account's password. After creation,
-remove the password variable from Render.
+nothing if any value is missing. It creates the account if needed, or resets
+the matching account's password and enables `is_active`, `is_staff`, and
+`is_superuser`. It never prints the password. After confirming admin login,
+remove `DJANGO_SUPERUSER_PASSWORD` from Render so later builds won't reset it.
 
 ## Owner authentication
 
